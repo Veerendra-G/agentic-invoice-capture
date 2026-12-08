@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     app_name: str = "Agentic Invoice Capture"
     app_env: str = "development"
     log_level: str = "INFO"
+    cors_origins: str = "http://localhost:5173,http://localhost:3000,http://127.0.0.1:5173"
 
     database_url: str = "postgresql+psycopg://postgres:postgres@localhost:5432/invoice_db"
     db_schema: Optional[str] = "invoice_capture"
@@ -26,7 +27,7 @@ class Settings(BaseSettings):
 
     llm_provider: Literal["gemini", "openai"] = "gemini"
     gemini_api_key: Optional[str] = None
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
     openai_api_key: Optional[str] = None
     openai_model: str = "gpt-4o-mini"
 

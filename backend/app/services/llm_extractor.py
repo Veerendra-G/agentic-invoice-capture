@@ -4,15 +4,46 @@ import logging
 from pathlib import Path
 from typing import List, Optional
 
-from pydantic import ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from app.config import Settings, get_settings
 from app.schemas.invoice import (
     DocumentFormat,
     ExtractionMetadata,
     InvoiceExtractionResult,
+    InvoiceHeader,
+    InvoiceLine,
+    InvoiceTotals,
     ParsedDocument,
+    TaxLine,
 )
+
+
+class _ConfidenceEntry(BaseModel):
+    field_name: str
+    confidence: float
+
+
+class _EvidenceEntry(BaseModel):
+    field_name: str
+    snippet: str
+
+
+class _GeminiMetadata(BaseModel):
+    field_confidence: List[_ConfidenceEntry] = Field(default_factory=list)
+    source_pages: List[int] = Field(default_factory=list)
+    evidence: List[_EvidenceEntry] = Field(default_factory=list)
+    warnings: List[str] = Field(default_factory=list)
+
+
+class _GeminiInvoiceSchema(BaseModel):
+    """Gemini Developer API compatible schema (avoids Dict/additionalProperties)."""
+
+    invoice_header: InvoiceHeader = Field(default_factory=InvoiceHeader)
+    invoice_lines: List[InvoiceLine] = Field(default_factory=list)
+    tax_lines: List[TaxLine] = Field(default_factory=list)
+    totals: InvoiceTotals = Field(default_factory=InvoiceTotals)
+    metadata: _GeminiMetadata = Field(default_factory=_GeminiMetadata)
 
 logger = logging.getLogger(__name__)
 
@@ -120,14 +151,28 @@ class LLMInvoiceExtractor:
                 config=types.GenerateContentConfig(
                     system_instruction=SYSTEM_PROMPT,
                     response_mime_type="application/json",
-                    response_schema=InvoiceExtractionResult,
+                    response_schema=_GeminiInvoiceSchema,
                     temperature=0.0,
                 ),
             )
             raw_json = response.text
-            result = InvoiceExtractionResult.model_validate_json(raw_json)
-            result.metadata.extraction_method = "gemini_vision" if image_paths else "gemini_structured"
-            result.metadata.model_used = self.settings.gemini_model
+            gemini_obj = _GeminiInvoiceSchema.model_validate_json(raw_json)
+            result = InvoiceExtractionResult(
+                invoice_header=gemini_obj.invoice_header,
+                invoice_lines=gemini_obj.invoice_lines,
+                tax_lines=gemini_obj.tax_lines,
+                totals=gemini_obj.totals,
+                metadata=ExtractionMetadata(
+                    field_confidence={
+                        e.field_name: e.confidence for e in gemini_obj.metadata.field_confidence
+                    },
+                    source_pages=gemini_obj.metadata.source_pages,
+                    evidence={e.field_name: e.snippet for e in gemini_obj.metadata.evidence},
+                    warnings=gemini_obj.metadata.warnings,
+                    extraction_method="gemini_vision" if image_paths else "gemini_structured",
+                    model_used=self.settings.gemini_model,
+                ),
+            )
             return result
         except ValidationError as exc:
             raise ExtractionError(
